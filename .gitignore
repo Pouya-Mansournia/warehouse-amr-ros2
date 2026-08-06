@@ -1,0 +1,16 @@
+# Backups/duplicate raw exports - not part of the working project
+archive/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# colcon/ROS 2 build artifacts (generated locally, not source)
+build/
+install/
+log/
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
+*.swp
