@@ -31,6 +31,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     pkg_share = get_package_share_directory("amr_ros_dg")
     default_xacro_path = os.path.join(pkg_share, "urdf", "amr_ros_dg.urdf.xacro")
+    default_world_path = os.path.join(pkg_share, "worlds", "amr_test_world.sdf")
 
     # When gz sim converts our URDF to SDF for spawning, every "package://amr_ros_dg/..."
     # mesh URI becomes "model://amr_ros_dg/...". Gazebo has no idea what a ROS package is -
@@ -56,8 +57,11 @@ def generate_launch_description():
 
     world_arg = DeclareLaunchArgument(
         name="world",
-        default_value="empty.sdf",
-        description="Gazebo Sim world to load (bundled with ros_gz_sim)",
+        default_value=default_world_path,
+        # Not ros_gz_sim's bundled "empty.sdf" - the d435i/floor cameras and ultrasonic ring
+        # need the world to load gz-sim's Sensors system plugin, which empty.sdf doesn't
+        # include (see worlds/amr_test_world.sdf for the full reasoning).
+        description="Absolute path to the Gazebo Sim world to load",
     )
 
     robot_description = ParameterValue(
@@ -100,6 +104,27 @@ def generate_launch_description():
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"],
+        output="screen",
+    )
+
+    # Bridges gz sim's native sensor topics (gz.msgs.*) to the matching ROS 2 message types.
+    # Camera sensors publish under "<topic>" (image) and "<topic>/camera_info"; each
+    # ultrasonic is a 1-sample gpu_lidar publishing a LaserScan with a single range reading
+    # (see urdf/amr_ros_dg.urdf.xacro - gz sim has no dedicated ultrasonic sensor type).
+    sensor_bridge_topics = [
+        "/camera/d435i@sensor_msgs/msg/Image[gz.msgs.Image",
+        "/camera/d435i/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+        "/camera/floor@sensor_msgs/msg/Image[gz.msgs.Image",
+        "/camera/floor/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+    ] + [
+        f"/ultrasonic_{i}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan"
+        for i in range(1, 13)
+    ]
+
+    sensor_bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        arguments=sensor_bridge_topics,
         output="screen",
     )
 
@@ -146,6 +171,7 @@ def generate_launch_description():
             world_arg,
             gz_sim,
             clock_bridge,
+            sensor_bridge,
             robot_state_publisher_node,
             delayed_spawn_robot,
             delayed_controllers,

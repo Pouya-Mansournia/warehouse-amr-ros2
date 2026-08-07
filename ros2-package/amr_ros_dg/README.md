@@ -20,6 +20,9 @@ a SolidWorks assembly via the SW2URDF exporter and migrated from the original RO
 - A **Gazebo Sim (Harmonic) launch file** (`launch/gazebo.launch.py`) with `ros2_control`
   wired to the two drive wheels via `gz_ros2_control` + `diff_drive_controller`.
 - A **WASD keyboard teleop node** (`scripts/wasd_teleop.py`) to drive the robot.
+- A **web control dashboard** (`scripts/web_dashboard.py`) — live camera feeds, an
+  ultrasonic radar view, wheel telemetry, and drive control with adjustable speed limits,
+  all in one browser page (see "Web dashboard" below).
 - The full **ROS 1 original export and every intermediate broken mesh attempt**,
   kept under `legacy/` for traceability (see `legacy/README.md`).
 
@@ -41,9 +44,12 @@ Everything estimated is called out as such directly in `urdf/amr_ros_dg.urdf.xac
 `front_sign` - whether +X is actually the robot's front; flip it to `-1` in the xacro
 if the D435i turns out to be facing the back in RViz.
 
-None of these sensors have simulated data (no camera/ultrasonic Gazebo plugins) yet -
-they're geometry/TF-only placeholders for now, sized and positioned for a first visual
-check, not a working perception stack.
+All three now have real gz-sim sensor plugins wired up (see "Viewing sensor data in
+Gazebo" below) - the two cameras publish `sensor_msgs/msg/Image`, and each ultrasonic is
+a single-sample `gpu_lidar` (gz sim has no dedicated ultrasonic sensor type) publishing
+`sensor_msgs/msg/LaserScan` with one range reading. Resolutions/FOVs/ranges are simulation
+defaults, not real hardware specs (no ultrasonic/floor-camera hardware has been chosen
+yet) - only the D435i's FOV is a public spec value.
 
 ## Robot structure
 
@@ -82,11 +88,17 @@ amr_ros_dg/
 │   └── gazebo.launch.py          Gazebo Sim + robot spawn + controller_manager spawners
 ├── rviz/
 │   └── amr_ros_dg.rviz           saved RViz2 view (Fixed Frame = base_link)
+├── worlds/
+│   └── amr_test_world.sdf        Gazebo world used by gazebo.launch.py (ground plane, sun,
+│                                  Sensors system plugin for the camera/lidar sensors)
 ├── config/
 │   ├── joint_names_amr_ros_dg.yaml       joint name list (legacy, from the SW export)
 │   └── amr_ros_dg_controllers.yaml       ros2_control: joint_state_broadcaster + diff_drive_controller
 ├── scripts/
-│   └── wasd_teleop.py            WASD + space keyboard teleop (publishes Twist)
+│   ├── wasd_teleop.py             WASD + space keyboard teleop (publishes TwistStamped)
+│   └── web_dashboard.py           Flask control dashboard (cameras, ultrasonic, drive)
+├── web/
+│   └── dashboard.html            the dashboard's page (self-contained, no external deps)
 ├── textures/                     empty, reserved by the SolidWorks exporter
 └── legacy/                       full history of every export attempt (see below)
 ```
@@ -144,6 +156,53 @@ ros2 run amr_ros_dg wasd_teleop.py
 Each keypress sets a persistent velocity (like `teleop_twist_keyboard`) that keeps
 being published until you press another key — press `space` any time to stop
 immediately.
+
+### Viewing sensor data in Gazebo
+
+The world loaded by `gazebo.launch.py` is `worlds/amr_test_world.sdf`, not ros_gz_sim's
+bundled `empty.sdf` — camera/lidar rendering needs the world to load gz-sim's `Sensors`
+system plugin, which `empty.sdf` doesn't include. `launch/gazebo.launch.py` also brings
+up a `ros_gz_bridge parameter_bridge` for every sensor topic automatically, so as soon as
+Gazebo is up these are live ROS 2 topics:
+
+```bash
+ros2 topic list | grep -E 'camera|ultrasonic'
+```
+
+- **D435i camera** — `ros2 run rqt_image_view rqt_image_view /camera/d435i` (or add an
+  Image display on that topic in RViz2)
+- **Floor camera** — same, topic `/camera/floor`
+- **Ultrasonic ring** — 12 topics `/ultrasonic_1/scan` .. `/ultrasonic_12/scan`
+  (`sensor_msgs/msg/LaserScan` with a single range reading each, since gz sim has no
+  dedicated ultrasonic sensor type):
+  ```bash
+  ros2 topic echo /ultrasonic_1/scan --field ranges
+  ```
+
+### Web dashboard
+
+A single-page control dashboard combining both camera feeds, a live ultrasonic radar
+view, wheel telemetry, and drive control (keyboard or on-screen D-pad, with speed-limit
+sliders) — the visual/remote equivalent of `wasd_teleop.py`. Run it in a third terminal
+once Gazebo is up:
+
+```bash
+source ~/ros2_ws/install/setup.bash
+ros2 run amr_ros_dg web_dashboard.py
+```
+
+Then open **http://localhost:8080** in a browser (WSL2 forwards the port to Windows
+automatically, so this works from a Windows browser too). Drive with `W`/`A`/`S`/`D` or
+the on-screen buttons, `Space` to stop, and the two sliders cap linear/angular speed as a
+percentage of the limits already in `config/amr_ros_dg_controllers.yaml`
+(`linear.x.max_velocity` / `angular.z.max_velocity`) — not new numbers.
+
+Pure HTTP polling under the hood (no websockets/socketio dependency): the browser polls
+`/api/state` for telemetry and re-requests `/api/camera/<name>` on an `<img>` tag for a
+motion-JPEG-style feed, and POSTs `/api/cmd` at 10Hz while a direction is held — a
+watchdog on the node zeroes the published velocity if that POST stream stops for more
+than 0.5s (browser tab closed, network drop), so a lost connection can't leave the robot
+creeping.
 
 ### What's actuated vs. passive
 

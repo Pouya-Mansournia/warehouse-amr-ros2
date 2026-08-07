@@ -67,10 +67,17 @@ diff_drive_controller:
     use_stamped_vel: false
 
     # Teleop operating limits (defaults, not CAD-derived - see header note above).
-    linear.x.max_velocity: 0.6
-    linear.x.min_velocity: -0.6
-    linear.x.max_acceleration: 1.0
-    linear.x.min_acceleration: -1.0
+    # linear.x max raised 0.6 -> 1.5 m/s per explicit request; wheel_radius=0.075m means
+    # that's 1.5/0.075 = 20 rad/s per wheel at full speed, still under the 30 rad/s
+    # command_interface limit already in the wheel joints, so no other change is needed.
+    linear.x.max_velocity: 1.5
+    linear.x.min_velocity: -1.5
+    # max_acceleration raised 1.0 -> 3.0 m/s^2 alongside the max_velocity bump above -
+    # at the old 1.0 m/s^2 it took 1.5s of holding the key to ramp up to the new 1.5 m/s
+    # top speed (it was fine at the old 0.6 m/s top speed, 0.6s to reach it). 3.0 m/s^2
+    # gets back to a similarly quick ~0.5s ramp to full speed.
+    linear.x.max_acceleration: 3.0
+    linear.x.min_acceleration: -3.0
 
     angular.z.max_velocity: 1.5
     angular.z.min_velocity: -1.5

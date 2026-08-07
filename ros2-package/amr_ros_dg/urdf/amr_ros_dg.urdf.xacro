@@ -42,10 +42,20 @@
   -->
 
   <xacro:property name="mesh_scale" value="1 1 1" />
-  <xacro:property name="body_color" value="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+  <!-- Industrial color scheme: dark orange chassis, dark grey caster housings, dark blue
+       wheels (drive + caster) - was previously one pale near-white color across the robot. -->
+  <xacro:property name="chassis_color" value="0.65 0.28 0.05 1" />
+  <xacro:property name="caster_housing_color" value="0.15 0.16 0.18 1" />
+  <xacro:property name="wheel_color" value="0.07 0.11 0.22 1" />
 
-  <material name="amr_body_grey">
-    <color rgba="${body_color}" />
+  <material name="amr_chassis_orange">
+    <color rgba="${chassis_color}" />
+  </material>
+  <material name="amr_caster_grey">
+    <color rgba="${caster_housing_color}" />
+  </material>
+  <material name="amr_wheel_darkblue">
+    <color rgba="${wheel_color}" />
   </material>
 
   <!-- ============================== base_link ============================== -->
@@ -62,7 +72,7 @@
       <geometry>
         <mesh filename="package://amr_ros_dg/meshes/base_link.STL" scale="${mesh_scale}" />
       </geometry>
-      <material name="amr_body_grey" />
+      <material name="amr_chassis_orange" />
     </visual>
     <!-- No collision: wheels/casters alone provide ground contact. A chassis collision box
          would overlap the running gear asymmetrically and tilt the robot in dartsim. -->
@@ -85,7 +95,7 @@
         <geometry>
           <mesh filename="package://amr_ros_dg/meshes/${mesh}" scale="${mesh_scale}" />
         </geometry>
-        <material name="amr_body_grey" />
+        <material name="amr_wheel_darkblue" />
       </visual>
       <!-- Collision is a cylinder, not the STL mesh (dartsim can't build mesh collision).
            Rotated 90deg about X so the cylinder's Z-axis lines up with the wheel's real
@@ -161,7 +171,7 @@
         <geometry>
           <mesh filename="package://amr_ros_dg/meshes/${housing_mesh}" scale="${mesh_scale}" />
         </geometry>
-        <material name="amr_body_grey" />
+        <material name="amr_caster_grey" />
       </visual>
       <!-- No housing collision: it would add friction torque on the swivel joint and
            prevent free rotation. Only the caster wheel (below) provides ground contact. -->
@@ -191,7 +201,7 @@
         <geometry>
           <mesh filename="package://amr_ros_dg/meshes/${wheel_mesh}" scale="${mesh_scale}" />
         </geometry>
-        <material name="amr_body_grey" />
+        <material name="amr_wheel_darkblue" />
       </visual>
       <!-- Collision is a cylinder, not the STL mesh. Rotated 90deg about Y so the cylinder's
            Z-axis lines up with the caster wheel's real rolling axis (~X). -->
@@ -336,6 +346,42 @@
     <origin xyz="${front_sign * d435i_front_x} 0 ${d435i_height_z}" rpy="0 0 0" />
   </joint>
 
+  <!-- gz-sim camera sensor looks along the LINK's own local +X axis (not the ROS optical-frame
+       Z-forward convention) - since d435i_joint has rpy 0 0 0 and the link sits further along
+       +X than base_link, no extra rotation is needed here for it to look forward.
+       horizontal_fov 1.211259 rad = ~69.4deg, the real D435i RGB stream's public spec.
+       Requires the world to load the gz-sim Sensors system (worlds/amr_test_world.sdf) -
+       without it this element exists in the SDF but silently never publishes anything. -->
+  <gazebo reference="d435i_link">
+    <sensor name="d435i_camera" type="camera">
+      <camera>
+        <horizontal_fov>1.211259</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+        </image>
+        <clip>
+          <near>0.1</near>
+          <far>100</far>
+        </clip>
+      </camera>
+      <always_on>true</always_on>
+      <update_rate>30</update_rate>
+      <visualize>true</visualize>
+      <topic>camera/d435i</topic>
+    </sensor>
+    <!-- <visual><material> (not a bare <material> directly under <gazebo reference>) is the
+         syntax sdformat's urdf2sdf actually merges into the link's visual - see the GAZEBO
+         PHYSICS NOTES header for why the URDF-side <material><color> alone isn't reliable. -->
+    <visual>
+      <material>
+        <ambient>0.05 0.05 0.05 1</ambient>
+        <diffuse>0.05 0.05 0.05 1</diffuse>
+        <specular>0.4 0.4 0.4 1</specular>
+      </material>
+    </visual>
+  </gazebo>
+
   <!-- === downward floor/barcode camera, fixed, 8cm above the floor === -->
   <xacro:property name="floor_z" value="-0.244" />
   <xacro:property name="barcode_cam_height_above_floor" value="0.08" />
@@ -365,6 +411,35 @@
     <!-- pitch = pi/2 about Y so -Z (down in the box's own frame) points straight at the floor -->
     <origin xyz="0 0 ${floor_z + barcode_cam_height_above_floor}" rpy="0 1.5707963 0" />
   </joint>
+
+  <!-- Same gz-sim camera sensor type as the D435i above. Generic placeholder FOV/resolution
+       (no real hardware chosen for this one yet, per README) - not a public spec. -->
+  <gazebo reference="floor_camera_link">
+    <sensor name="floor_camera" type="camera">
+      <camera>
+        <horizontal_fov>1.0</horizontal_fov>
+        <image>
+          <width>320</width>
+          <height>240</height>
+        </image>
+        <clip>
+          <near>0.02</near>
+          <far>5</far>
+        </clip>
+      </camera>
+      <always_on>true</always_on>
+      <update_rate>15</update_rate>
+      <visualize>true</visualize>
+      <topic>camera/floor</topic>
+    </sensor>
+    <visual>
+      <material>
+        <ambient>0.2 0.2 0.2 1</ambient>
+        <diffuse>0.2 0.2 0.2 1</diffuse>
+        <specular>0.2 0.2 0.2 1</specular>
+      </material>
+    </visual>
+  </gazebo>
 
   <!-- === 12x ultrasonic ring, evenly spaced 30 deg apart, fixed, pointing radially outward ===
        Mounting radius per sensor is the real measured base_link.STL surface radius at that
@@ -403,6 +478,46 @@
              ${ring_height_z}"
         rpy="0 1.5707963 ${radians(angle_deg)}" />
     </joint>
+
+    <!-- gz-sim has no dedicated "ultrasonic" sensor type - a single-ray gpu_lidar (1 sample,
+         zero-width horizontal/vertical FOV) is the standard simulation stand-in for a sonar
+         puck, giving one distance reading per update like a real ultrasonic sensor would.
+         range 0.02-4m and resolution are simulation defaults, not a real ultrasonic's public
+         spec (no specific hardware chosen yet, matches the rest of this sensor block). -->
+    <gazebo reference="ultrasonic_${index}_link">
+      <sensor name="ultrasonic_${index}_sensor" type="gpu_lidar">
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>1</samples>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>1</samples>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.02</min>
+            <max>4.0</max>
+            <resolution>0.01</resolution>
+          </range>
+        </lidar>
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <visualize>false</visualize>
+        <topic>ultrasonic_${index}/scan</topic>
+      </sensor>
+      <visual>
+        <material>
+          <ambient>0.3 0.3 0.3 1</ambient>
+          <diffuse>0.3 0.3 0.3 1</diffuse>
+          <specular>0.2 0.2 0.2 1</specular>
+        </material>
+      </visual>
+    </gazebo>
   </xacro:macro>
 
   <!-- radius_m = measured real surface radius (m) at that angle, height z=-0.05 -->
@@ -418,6 +533,39 @@
   <xacro:ultrasonic_sensor index="10" angle_deg="270" radius_m="0.3059" />
   <xacro:ultrasonic_sensor index="11" angle_deg="300" radius_m="0.3530" />
   <xacro:ultrasonic_sensor index="12" angle_deg="330" radius_m="0.3786" />
+
+  <!-- ============================== Gazebo render materials ==============================
+       gz sim's URDF->SDF conversion does not reliably carry the <material><color> tags
+       above into the SDF visuals, so without this the whole robot renders flat default-grey
+       in Gazebo even though RViz shows the real colors. The mechanism that actually works is
+       <gazebo reference="link"><visual><material>... (NOT a bare <material> directly under
+       <gazebo reference>, which sdformat's urdf2sdf does not merge into the visual - that
+       was the mistake in an earlier version of this file, and why the robot was still all
+       grey after adding it). The two camera links (d435i_link, floor_camera_link) get their
+       <visual><material> alongside their <sensor> block instead of a separate <gazebo
+       reference> here, since a link can only sensibly own one merged gazebo extension. -->
+  <xacro:macro name="body_material" params="link color">
+    <gazebo reference="${link}">
+      <visual>
+        <material>
+          <ambient>${color}</ambient>
+          <diffuse>${color}</diffuse>
+          <specular>0.3 0.3 0.3 1</specular>
+        </material>
+      </visual>
+    </gazebo>
+  </xacro:macro>
+  <xacro:body_material link="base_link" color="${chassis_color}" />
+  <xacro:body_material link="left_wheel" color="${wheel_color}" />
+  <xacro:body_material link="right_wheel" color="${wheel_color}" />
+  <xacro:body_material link="caster_f_l" color="${caster_housing_color}" />
+  <xacro:body_material link="caster_wheel_f_l" color="${wheel_color}" />
+  <xacro:body_material link="caster_f_r" color="${caster_housing_color}" />
+  <xacro:body_material link="caster_wheel_f_r" color="${wheel_color}" />
+  <xacro:body_material link="caster_b_r" color="${caster_housing_color}" />
+  <xacro:body_material link="caster_wheel_b_r" color="${wheel_color}" />
+  <xacro:body_material link="caster_b_l" color="${caster_housing_color}" />
+  <xacro:body_material link="caster_wheel_b_l" color="${wheel_color}" />
 
   <!-- ============================== drive wheel-ground friction ==============================
        mu1/mu2=1.0 for real traction - without any friction set, wheels spin at the correct
