@@ -55,7 +55,7 @@ about Z) and a rolling joint (continuous, about the wheel's local rolling axis).
 ```
 base_link
   |-- left_wheel_joint   (continuous, axis 0 1 0)   -> left_wheel
-  |-- right_wheel_joint  (continuous, axis 0 -1 0)  -> right_wheel
+  |-- right_wheel_joint  (continuous, axis 0 1 0)   -> right_wheel
   |-- caster_f_l_joint   (continuous, axis 0 0 1)   -> caster_f_l
   |     `-- caster_wheel_f_l_joint (continuous)     -> caster_wheel_f_l
   |-- caster_f_r_joint -> caster_f_r -> caster_wheel_f_r_joint -> caster_wheel_f_r
@@ -152,6 +152,20 @@ Only `left_wheel_joint` and `right_wheel_joint` are in the `<ros2_control>` bloc
 interface is driven directly by `gz_ros2_control`). All four casters are left out of
 `<ros2_control>` entirely; they roll and swivel passively under contact physics, using
 the damping/friction values already in the URDF from CAD.
+
+### Gazebo physics: caster wheels are tip-over support, not a traction point
+
+The drive wheels alone provide traction (`mu=1.0`). The four casters are a **tip-over/
+pitch backstop, not a permanent contact point** — their collision geometry sits ~0.5mm
+above the drive-wheel contact plane on purpose, so a caster only touches the ground once
+the chassis pitches or rolls enough to close that gap, the same way a shopping cart's
+casters barely load until you lean it. This was necessary because a rigid physics
+solver with no suspension modeled is sensitive to sub-millimeter contact-height
+differences between wheels; letting all 6 wheels share one contact plane meant the very
+light casters could end up bearing the chassis's weight instead of the drive wheels
+(the "wheels spin, chassis doesn't move" symptom during initial Gazebo testing). See the
+`GAZEBO PHYSICS NOTES` block at the top of `urdf/amr_ros_dg.urdf.xacro` for the full
+history and numbers.
 
 ### Numbers used, and where they came from
 

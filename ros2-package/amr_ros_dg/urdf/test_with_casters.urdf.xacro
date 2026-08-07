@@ -1,6 +1,8 @@
 <?xml version="1.0"?>
 <!-- Diagnostic file: base_link + drive wheels + CASTERS (no sensors).
-     Use to isolate whether casters or sensors are causing motion issues. -->
+     Physics tuning here mirrors amr_ros_dg.urdf.xacro - see that file's header for the
+     full rationale (drive wheels do traction, casters are tip-over support only, both
+     wheel bottoms + all 4 caster bottoms need to sit on matched planes for dartsim). -->
 <robot name="amr_ros_dg_test_casters" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:property name="mesh_scale" value="1 1 1" />
@@ -62,13 +64,15 @@
     </joint>
   </xacro:macro>
 
+  <!-- col_radius on both wheels: real jz values put the right wheel's bottom 0.06mm lower
+       than the left's; nudged both radii (not jz) so both land on the same plane. -->
   <xacro:drive_wheel name="left_wheel" mesh="left_wheel.STL"
     mass="0.585665991952606"
     cx="-0.000108392816681013" cy="-0.0253615400637083" cz="-0.000239450250214657"
     ixx="0.000928521729613518" ixy="-1.14250082228267E-10" ixz="1.00749289393112E-09"
     iyy="0.00168853495795271" iyz="-2.52341752508342E-10" izz="0.000928564707830947"
     jx="0.00010849" jy="0.2895" jz="-0.16929" ax="0" ay="1" az="0"
-    col_radius="0.075" col_length="0.051" col_oy="-0.025" />
+    col_radius="0.07503" col_length="0.051" col_oy="-0.025" />
 
   <xacro:drive_wheel name="right_wheel" mesh="right_wheel.STL"
     mass="0.585665991952566"
@@ -76,18 +80,20 @@
     ixx="0.000928527905827836" ixy="-1.96980205741672E-10" ixz="-1.51100007177081E-08"
     iyy="0.00168853495795271" iyz="1.94752032949863E-10" izz="0.000928558531615229"
     jx="-0.00018706" jy="-0.2895" jz="-0.16935" ax="0" ay="1" az="0"
-    col_radius="0.075" col_length="0.051" col_oy="0.025" />
+    col_radius="0.07497" col_length="0.051" col_oy="0.025" />
 
   <gazebo reference="left_wheel">
-    <mu1>0.3</mu1>
-    <mu2>0.3</mu2>
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
   </gazebo>
   <gazebo reference="right_wheel">
-    <mu1>0.3</mu1>
-    <mu2>0.3</mu2>
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
   </gazebo>
 
   <!-- ============================== CASTERS ============================== -->
+  <!-- Caster role: tip-over/pitch support only, not a traction point - see w_col_radius
+       comment below the macro. -->
   <xacro:macro name="caster_corner"
     params="name wheel_name housing_mesh wheel_mesh
             sx sy sz
@@ -114,7 +120,11 @@
       <parent link="base_link" />
       <child link="${name}" />
       <axis xyz="0 0 1" />
-      <dynamics damping="0.0" friction="0.0" />
+      <!-- effort=2.0 (non-zero avoids dartsim locking a passive joint; kept small so a bad
+           contact-solve step can't inject spurious torque). damping=0.02 (non-zero so the
+           caster settles into trailing orientation instead of oscillating). -->
+      <limit effort="2.0" velocity="30.0" />
+      <dynamics damping="0.02" friction="0.0" />
     </joint>
 
     <link name="${wheel_name}">
@@ -142,10 +152,18 @@
       <parent link="${name}" />
       <child link="${wheel_name}" />
       <axis xyz="${wax} ${way} ${waz}" />
-      <limit effort="20.0" velocity="30.0" />
-      <dynamics damping="0.0" friction="0.0" />
+      <!-- Same reasoning as the swivel joint above. -->
+      <limit effort="2.0" velocity="30.0" />
+      <dynamics damping="0.01" friction="0.0" />
     </joint>
   </xacro:macro>
+
+  <!-- w_col_radius on all 4 corners: puts the caster wheel bottom ~0.5mm ABOVE the drive
+       wheel bottom, not level with it. The casters are a tip-over/pitch backstop, not a
+       permanent contact point - the drive wheels alone should always bear weight and
+       traction, and a caster only engages once the chassis pitches or rolls enough to close
+       that 0.5mm gap, exactly like a shopping cart's casters barely touching until you lean
+       it. -->
 
   <!-- front-left -->
   <xacro:caster_corner name="caster_f_l" wheel_name="caster_wheel_f_l"
@@ -160,7 +178,7 @@
     w_cx="0.000260006277754798" w_cy="-1.12338994395222E-05" w_cz="-5.55111512312578E-17"
     w_ixx="8.85486982719961E-05" w_ixy="-1.52127688306059E-06" w_ixz="-1.20806832920016E-19"
     w_iyy="5.34047883182945E-05" w_iyz="1.85942777553269E-19" w_izz="5.33390596302369E-05"
-    w_col_radius="0.0376" w_col_length="0.0365" />
+    w_col_radius="0.03229" w_col_length="0.0365" />
 
   <!-- front-right -->
   <xacro:caster_corner name="caster_f_r" wheel_name="caster_wheel_f_r"
@@ -175,7 +193,7 @@
     w_cx="0.000260248852002487" w_cy="-2.08166817117217E-17" w_cz="-5.55111512312578E-17"
     w_ixx="8.86144269600542E-05" w_ixy="1.25769959385598E-19" w_ixz="-1.11966583470812E-19"
     w_iyy="5.33390596302359E-05" w_iyz="-3.58784234590011E-19" w_izz="5.33390596302365E-05"
-    w_col_radius="0.0376" w_col_length="0.0350" />
+    w_col_radius="0.03229" w_col_length="0.0350" />
 
   <!-- back-right -->
   <xacro:caster_corner name="caster_b_r" wheel_name="caster_wheel_b_r"
@@ -190,7 +208,7 @@
     w_cx="0.000260248852002418" w_cy="-2.77555756156289E-17" w_cz="0"
     w_ixx="8.86144269600547E-05" w_ixy="1.24136366723561E-19" w_ixz="-1.24445298405647E-19"
     w_iyy="5.3339059630236E-05" w_iyz="1.76755868611897E-19" w_izz="5.33390596302369E-05"
-    w_col_radius="0.0376" w_col_length="0.0350" />
+    w_col_radius="0.03229" w_col_length="0.0350" />
 
   <!-- back-left -->
   <xacro:caster_corner name="caster_b_l" wheel_name="caster_wheel_b_l"
@@ -205,7 +223,21 @@
     w_cx="0.000258862899684381" w_cy="-2.68228286273153E-05" w_cz="0"
     w_ixx="8.82397102592137E-05" w_ixy="-3.61633193455675E-06" w_ixz="-1.0319517758726E-19"
     w_iyy="5.37137763310779E-05" w_iyz="1.7418729813812E-19" w_izz="5.3339059630236E-05"
-    w_col_radius="0.0377" w_col_length="0.0384" />
+    w_col_radius="0.03229" w_col_length="0.0384" />
+
+  <!-- Caster wheel friction: LOW, not 1.0 like the drive wheels, but not near-zero either -
+       enough to arrest motion at rest without overpowering the drive wheels if a caster is
+       momentarily skewed. -->
+  <xacro:macro name="caster_wheel_friction" params="link">
+    <gazebo reference="${link}">
+      <mu1>0.15</mu1>
+      <mu2>0.15</mu2>
+    </gazebo>
+  </xacro:macro>
+  <xacro:caster_wheel_friction link="caster_wheel_f_l" />
+  <xacro:caster_wheel_friction link="caster_wheel_f_r" />
+  <xacro:caster_wheel_friction link="caster_wheel_b_r" />
+  <xacro:caster_wheel_friction link="caster_wheel_b_l" />
 
   <ros2_control name="amr_ros_dg_system" type="system">
     <hardware>

@@ -12,6 +12,15 @@ the last commanded velocity keeps being sent until you press another key - this 
 because diff_drive_controller's cmd_vel_timeout (0.5s) will zero the robot's velocity if
 nothing is received in time.
 
+NOTE: rclpy spins on a background thread (see main()) precisely so that 10Hz publish rate
+is real. sys.stdin.read(1) in get_key() blocks until a key is pressed - if spinning happened
+only in the main loop (spin_once() right before each blocking read, as an earlier version of
+this script did), the 0.1s timer would only ever fire once per keystroke instead of
+continuously, so holding a key relied entirely on the terminal's OS-level key-repeat rate to
+keep resending it. That's unreliable (especially over WSL), so commands would drop out
+between repeats, cmd_vel_timeout would zero the velocity, and the robot would stutter/lurch
+back and forth instead of moving smoothly straight.
+
 NOTE: the config's `use_stamped_vel: false` (config/amr_ros_dg_controllers.yaml) turned out
 to be ignored by the diff_drive_controller shipped with ROS 2 Jazzy - confirmed via
 `ros2 topic info /diff_drive_controller/cmd_vel -v`, which shows the controller's own
@@ -25,8 +34,10 @@ Usage:
     ros2 run amr_ros_dg wasd_teleop.py --ros-args -r cmd_vel:=/cmd_vel   # if you remap the controller's topic
 """
 
+import select
 import sys
 import termios
+import threading
 import tty
 
 import rclpy
@@ -62,6 +73,14 @@ KEY_TO_TWIST = {
 def get_key(settings):
     tty.setraw(sys.stdin.fileno())
     key = sys.stdin.read(1)
+    # Drain any extra buffered bytes and keep only the most recently typed one. Holding a key
+    # queues repeated characters from the terminal's own auto-repeat faster than this loop
+    # drains them one at a time; without this, a backlog of stale 'w'/'d'/etc keeps getting
+    # processed (each re-publishing its own twist) even after the user has already moved on
+    # to another key or pressed space - which reads as "space doesn't stop it" or the robot
+    # veering off on commands that don't match what's currently being pressed.
+    while select.select([sys.stdin], [], [], 0)[0]:
+        key = sys.stdin.read(1)
     termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, settings)
     return key
 
@@ -94,9 +113,14 @@ def main():
     node = WasdTeleop()
     print(HELP)
 
+    # Spin on a background thread so the 0.1s publish timer keeps firing at a steady 10Hz
+    # regardless of how long the main thread blocks inside get_key() waiting on a keypress -
+    # otherwise the timer only ever fires once per keystroke (see module docstring NOTE).
+    spin_thread = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
+    spin_thread.start()
+
     try:
         while rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.0)
             key = get_key(settings)
             if key == "q" or key == "\x03":  # q or Ctrl-C
                 break
@@ -107,8 +131,9 @@ def main():
         pass
     finally:
         node.stop()
-        node.destroy_node()
         rclpy.shutdown()
+        spin_thread.join(timeout=1.0)
+        node.destroy_node()
         termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, settings)
         print("\nstopped, exiting.")
 
