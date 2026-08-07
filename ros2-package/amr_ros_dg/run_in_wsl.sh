@@ -3,11 +3,14 @@
 # build it, and launch RViz2 with the robot model + joint sliders.
 #
 # Run this INSIDE WSL (Ubuntu 24.04):
-#   bash "/mnt/c/Users/Pouya Mn/OneDrive/Desktop/AMR-ROS/ros2-package/amr_ros_dg/run_in_wsl.sh"
+#   bash "/mnt/<drive>/<path-to>/warehouse-amr-ros2/ros2-package/amr_ros_dg/run_in_wsl.sh"
 
 set -e
 
-WIN_SRC="/mnt/c/Users/Pouya Mn/OneDrive/Desktop/AMR-ROS/ros2-package/amr_ros_dg"
+# Locate the package relative to this script's own path instead of hardcoding a
+# Windows location - so it keeps working no matter where the project folder lives
+# or gets moved/cloned to (e.g. after moving from OneDrive to D:\...).
+WIN_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS="$HOME/ros2_ws"
 DISTRO="jazzy"
 

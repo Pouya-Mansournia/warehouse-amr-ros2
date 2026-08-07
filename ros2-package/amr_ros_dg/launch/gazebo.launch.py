@@ -81,13 +81,17 @@ def generate_launch_description():
         launch_arguments={"gz_args": [LaunchConfiguration("world"), " -r -v 4"]}.items(),
     )
 
+    # Wheel joint z = -0.16929 m (in base_link frame), wheel radius = 0.075 m.
+    # For wheels to touch the ground (z=0), robot origin must be spawned at:
+    # z = 0.16929 + 0.075 = 0.2443 m
+    # Using 0.245 m to ensure wheels make solid ground contact for traction.
     spawn_robot = Node(
         package="ros_gz_sim",
         executable="create",
         arguments=[
             "-topic", "/robot_description",
             "-name", "amr_ros_dg",
-            "-z", "0.2",
+            "-z", "0.245",
         ],
         output="screen",
     )

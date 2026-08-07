@@ -7,11 +7,18 @@ Simple WASD keyboard teleop for amr_ros_dg.
   space = stop (zero velocity)
   q = quit
 
-Publishes geometry_msgs/Twist on /diff_drive_controller/cmd_vel (diff_drive_controller's
-default topic with use_stamped_vel: false, see config/amr_ros_dg_controllers.yaml) at a
-steady rate, so the last commanded velocity keeps being sent until you press another key -
-this matters because diff_drive_controller's cmd_vel_timeout (0.5s) will zero the robot's
-velocity if nothing is received in time.
+Publishes geometry_msgs/TwistStamped on /diff_drive_controller/cmd_vel at a steady rate, so
+the last commanded velocity keeps being sent until you press another key - this matters
+because diff_drive_controller's cmd_vel_timeout (0.5s) will zero the robot's velocity if
+nothing is received in time.
+
+NOTE: the config's `use_stamped_vel: false` (config/amr_ros_dg_controllers.yaml) turned out
+to be ignored by the diff_drive_controller shipped with ROS 2 Jazzy - confirmed via
+`ros2 topic info /diff_drive_controller/cmd_vel -v`, which shows the controller's own
+subscription is TwistStamped only, with no plain-Twist subscription at all. Publishing plain
+Twist there is a silent no-op (matching type, matching topic name, but zero actual
+subscribers see it) - that's why the robot didn't move even though the controller was
+active and correctly receiving commands were assumed to be sent.
 
 Usage:
     ros2 run amr_ros_dg wasd_teleop.py
@@ -23,7 +30,7 @@ import termios
 import tty
 
 import rclpy
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import TwistStamped
 from rclpy.node import Node
 
 # Teleop operating speeds (defaults, not CAD-derived - see config/amr_ros_dg_controllers.yaml
@@ -62,15 +69,17 @@ def get_key(settings):
 class WasdTeleop(Node):
     def __init__(self):
         super().__init__("wasd_teleop")
-        self.publisher = self.create_publisher(Twist, "/diff_drive_controller/cmd_vel", 10)
+        self.publisher = self.create_publisher(TwistStamped, "/diff_drive_controller/cmd_vel", 10)
         self.timer = self.create_timer(0.1, self.publish_current_twist)
         self.linear = 0.0
         self.angular = 0.0
 
     def publish_current_twist(self):
-        msg = Twist()
-        msg.linear.x = self.linear
-        msg.angular.z = self.angular
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = "base_link"
+        msg.twist.linear.x = self.linear
+        msg.twist.angular.z = self.angular
         self.publisher.publish(msg)
 
     def stop(self):

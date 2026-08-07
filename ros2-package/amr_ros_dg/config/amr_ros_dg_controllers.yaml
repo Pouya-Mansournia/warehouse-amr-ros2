@@ -58,6 +58,12 @@ diff_drive_controller:
     enable_odom_tf: true
 
     cmd_vel_timeout: 0.5
+    # NOTE: confirmed via `ros2 topic info /diff_drive_controller/cmd_vel -v` that the
+    # diff_drive_controller shipped with ROS 2 Jazzy ignores this flag and always subscribes
+    # with geometry_msgs/TwistStamped - a plain Twist publisher on this topic silently has
+    # zero matching subscribers (name matches, type doesn't -> no connection, no error).
+    # scripts/wasd_teleop.py publishes TwistStamped to match. Left as `false` here for
+    # documentation purposes only; it has no effect on the actual subscription type.
     use_stamped_vel: false
 
     # Teleop operating limits (defaults, not CAD-derived - see header note above).
