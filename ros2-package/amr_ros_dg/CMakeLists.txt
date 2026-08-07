@@ -9,7 +9,7 @@ install(
 )
 
 install(
-  PROGRAMS scripts/wasd_teleop.py scripts/web_dashboard.py
+  PROGRAMS scripts/wasd_teleop.py scripts/web_dashboard.py scripts/fleet_manager.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

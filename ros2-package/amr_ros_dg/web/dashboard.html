@@ -88,7 +88,8 @@
     font-weight: 600;
   }
 
-  .cameras { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .cameras { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .cameras { grid-template-columns: 1fr 1fr; } }
   .cam-box {
     position: relative;
     border-radius: 10px;
@@ -233,7 +234,10 @@
 
 <header>
   <h1>AMR-ROS-DG <span>/ Live Control</span></h1>
-  <div class="status"><span class="dot" id="conn-dot"></span><span id="conn-text">connecting…</span></div>
+  <div class="status">
+    <select id="robot-select" style="background:var(--panel-2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 8px; font-size:13px;"></select>
+    <span class="dot" id="conn-dot"></span><span id="conn-text">connecting…</span>
+  </div>
 </header>
 
 <main>
@@ -248,6 +252,10 @@
         <div class="cam-box">
           <img id="cam-floor" alt="Floor camera" />
           <div class="cam-label">Floor camera</div>
+        </div>
+        <div class="cam-box">
+          <img id="cam-lidar" alt="Lidar scan" />
+          <div class="cam-label">Lidar · top-down</div>
         </div>
       </div>
     </div>
@@ -357,7 +365,7 @@
   // sending zero targets right away since all keys are cleared.
   function stopAll() {
     Object.keys(state.keys).forEach((k) => { state.keys[k] = false; dpadButtons[k]?.classList.remove("active"); });
-    fetch("/api/stop", { method: "POST" }).catch(() => {});
+    fetch(withRobot("/api/stop"), { method: "POST" }).catch(() => {});
   }
   document.getElementById("stop-btn").addEventListener("click", stopAll);
 
@@ -387,20 +395,41 @@
   // page shows the ramped/actual values (from /api/state), not the raw target, in the
   // Telemetry card below.
   setInterval(() => {
-    fetch("/api/cmd", {
+    fetch(withRobot("/api/cmd"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(currentTarget()),
     }).catch(() => {});
   }, 100);
 
+  // ---- robot selector: which robot's feeds/telemetry/drive-control this page targets.
+  // Populated from /api/robots (every namespace the dashboard process is subscribed to),
+  // and appended as "?robot=<ns>" on every API call below - no restart needed to switch.
+  let selectedRobot = "";
+  const robotSelect = document.getElementById("robot-select");
+  fetch("/api/robots").then((r) => r.json()).then((d) => {
+    (d.raw || []).forEach((ns, i) => {
+      const opt = document.createElement("option");
+      opt.value = ns;
+      opt.textContent = d.robots[i];
+      robotSelect.appendChild(opt);
+    });
+    selectedRobot = (d.raw && d.raw[0]) || "";
+  }).catch(() => {});
+  robotSelect.addEventListener("change", () => { selectedRobot = robotSelect.value; });
+  function withRobot(url) {
+    return url + (url.includes("?") ? "&" : "?") + "robot=" + encodeURIComponent(selectedRobot);
+  }
+
   // ---- camera polling (motion-JPEG via repeated <img> fetch, no websockets needed) ----
   const camD435i = document.getElementById("cam-d435i");
   const camFloor = document.getElementById("cam-floor");
+  const camLidar = document.getElementById("cam-lidar");
   setInterval(() => {
     const t = Date.now();
-    camD435i.src = "/api/camera/d435i?t=" + t;
-    camFloor.src = "/api/camera/floor?t=" + t;
+    camD435i.src = withRobot("/api/camera/d435i?t=" + t);
+    camFloor.src = withRobot("/api/camera/floor?t=" + t);
+    camLidar.src = withRobot("/api/camera/lidar?t=" + t);
   }, 200);
 
   // ---- ultrasonic radar ----
@@ -457,7 +486,7 @@
   }
 
   setInterval(() => {
-    fetch("/api/state")
+    fetch(withRobot("/api/state"))
       .then((r) => r.json())
       .then((data) => {
         setConn(true);

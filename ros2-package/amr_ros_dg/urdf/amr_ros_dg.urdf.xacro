@@ -1,6 +1,52 @@
 <?xml version="1.0"?>
 <robot name="amr_ros_dg" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <!-- ============================== multi-robot fleet support ==============================
+       robot_name: settable per-instantiation (fleet.launch.py passes robot_name:=robot1,
+       robot2, ... when this xacro is run once per fleet member). Used ONLY to prefix
+       gz-sim sensor <topic> overrides below (camera/d435i, camera/floor, ultrasonic_N/scan,
+       lidar scan) - those are gz-transport GLOBAL topic strings, so two robots both
+       publishing a literal "camera/d435i" topic would collide/merge into one stream.
+
+       Link/joint names ("base_link", "left_wheel", etc.) are deliberately left UNPREFIXED,
+       even though this xacro is instantiated once per robot in one shared Gazebo world.
+       This was a genuine design decision, not an oversight:
+         - gz-sim scopes model/link/sensor ENTITIES per spawned model instance (each
+           `ros_gz_sim create -name robotN` call in fleet.launch.py creates its own model
+           tree) - link names only need to be unique WITHIN a model, not world-wide, so
+           "base_link" repeated across N spawned models does not collide in gz-sim itself.
+         - robot_state_publisher mirrors URDF link/joint names verbatim into published TF
+           frame_ids, with no automatic prefixing. Running it namespaced (robotN/) makes it
+           publish to the RELATIVE topic "tf" -> "/robotN/tf", which is what actually keeps
+           each robot's TF tree isolated (per-namespace /tf topic), NOT the frame_id text.
+           Keeping frame_ids as plain "base_link"/"odom"/"map" is exactly what Nav2 and
+           SLAM Toolbox expect by default inside a ROS namespace - this is the standard,
+           documented multi-robot Nav2 pattern (see the turtlebot3 multi-robot demo), and
+           is the choice fleet.launch.py's TF design comment builds on (see item 2 there).
+       So the only thing that genuinely needs robot_name string-prefixing is gz-transport
+       topic names, handled below at each sensor's <topic> element. -->
+  <xacro:arg name="robot_name" default="amr_ros_dg" />
+  <xacro:property name="robot_name" value="$(arg robot_name)" />
+
+  <!-- namespace_controller_manager: fleet.launch.py sets this true (see its xacro Command
+       substitution) so the gz_ros2_control plugin below puts each robot's controller_manager
+       under /robotN/, matching robot_state_publisher's namespaced /robotN/robot_description
+       topic. Left false by default (gazebo.launch.py, single-robot, does not set it) so the
+       existing single-robot pipeline keeps its unnamespaced /controller_manager, /joint_states,
+       /diff_drive_controller/cmd_vel topics unchanged - wasd_teleop.py, web_dashboard.py, and
+       the RViz config all assume those are unnamespaced today. -->
+  <xacro:arg name="namespace_controller_manager" default="false" />
+  <xacro:property name="namespace_controller_manager" value="$(arg namespace_controller_manager)" />
+
+  <!-- enable_cameras: default true (single-robot pipeline unchanged). fleet.launch.py can
+       pass this false to skip the d435i/floor camera <sensor> elements entirely - GPU-
+       rendered RGB cameras (30Hz/15Hz) were a real, measured contributor to Gazebo Sim's
+       GUI render cost on WSL2 (confirmed live: gz sim server+gui alone used ~300% CPU with
+       3 robots x 2 cameras each). The camera LINKS/meshes stay either way (cheap, no
+       rendering cost) - only the actual <sensor> (and its GPU image generation) is skipped. -->
+  <xacro:arg name="enable_cameras" default="true" />
+  <xacro:property name="enable_cameras" value="$(arg enable_cameras)" />
+
   <!--
     Migrated from the SolidWorks SW2URDF catkin export (see legacy/ros1_original_package/
     amr_ros_dg_original.urdf for the raw ROS 1 output this was derived from).
@@ -44,7 +90,7 @@
   <xacro:property name="mesh_scale" value="1 1 1" />
   <!-- Industrial color scheme: dark orange chassis, dark grey caster housings, dark blue
        wheels (drive + caster) - was previously one pale near-white color across the robot. -->
-  <xacro:property name="chassis_color" value="0.65 0.28 0.05 1" />
+  <xacro:property name="chassis_color" value="0.75 0.48 0.05 1" />
   <xacro:property name="caster_housing_color" value="0.15 0.16 0.18 1" />
   <xacro:property name="wheel_color" value="0.07 0.11 0.22 1" />
 
@@ -114,7 +160,10 @@
       <parent link="base_link" />
       <child link="${name}" />
       <axis xyz="${ax} ${ay} ${az}" />
-      <limit effort="20.0" velocity="30.0" />
+      <!-- velocity raised 30.0 -> 60.0 to match the <ros2_control> command_interface limits
+           below (see the "Raised from 30.0 -> 60.0" comment there) - dartsim enforces this
+           joint-level limit independently of the command_interface's own min/max. -->
+      <limit effort="20.0" velocity="60.0" />
       <dynamics damping="0.1" friction="0.2" />
     </joint>
   </xacro:macro>
@@ -353,23 +402,25 @@
        Requires the world to load the gz-sim Sensors system (worlds/amr_test_world.sdf) -
        without it this element exists in the SDF but silently never publishes anything. -->
   <gazebo reference="d435i_link">
-    <sensor name="d435i_camera" type="camera">
-      <camera>
-        <horizontal_fov>1.211259</horizontal_fov>
-        <image>
-          <width>640</width>
-          <height>480</height>
-        </image>
-        <clip>
-          <near>0.1</near>
-          <far>100</far>
-        </clip>
-      </camera>
-      <always_on>true</always_on>
-      <update_rate>30</update_rate>
-      <visualize>true</visualize>
-      <topic>camera/d435i</topic>
-    </sensor>
+    <xacro:if value="$(arg enable_cameras)">
+      <sensor name="d435i_camera" type="camera">
+        <camera>
+          <horizontal_fov>1.211259</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+          </image>
+          <clip>
+            <near>0.1</near>
+            <far>100</far>
+          </clip>
+        </camera>
+        <always_on>true</always_on>
+        <update_rate>30</update_rate>
+        <visualize>true</visualize>
+        <topic>${robot_name}/camera/d435i</topic>
+      </sensor>
+    </xacro:if>
     <!-- <visual><material> (not a bare <material> directly under <gazebo reference>) is the
          syntax sdformat's urdf2sdf actually merges into the link's visual - see the GAZEBO
          PHYSICS NOTES header for why the URDF-side <material><color> alone isn't reliable. -->
@@ -415,23 +466,25 @@
   <!-- Same gz-sim camera sensor type as the D435i above. Generic placeholder FOV/resolution
        (no real hardware chosen for this one yet, per README) - not a public spec. -->
   <gazebo reference="floor_camera_link">
-    <sensor name="floor_camera" type="camera">
-      <camera>
-        <horizontal_fov>1.0</horizontal_fov>
-        <image>
-          <width>320</width>
-          <height>240</height>
-        </image>
-        <clip>
-          <near>0.02</near>
-          <far>5</far>
-        </clip>
-      </camera>
-      <always_on>true</always_on>
-      <update_rate>15</update_rate>
-      <visualize>true</visualize>
-      <topic>camera/floor</topic>
-    </sensor>
+    <xacro:if value="$(arg enable_cameras)">
+      <sensor name="floor_camera" type="camera">
+        <camera>
+          <horizontal_fov>1.0</horizontal_fov>
+          <image>
+            <width>320</width>
+            <height>240</height>
+          </image>
+          <clip>
+            <near>0.02</near>
+            <far>5</far>
+          </clip>
+        </camera>
+        <always_on>true</always_on>
+        <update_rate>15</update_rate>
+        <visualize>true</visualize>
+        <topic>${robot_name}/camera/floor</topic>
+      </sensor>
+    </xacro:if>
     <visual>
       <material>
         <ambient>0.2 0.2 0.2 1</ambient>
@@ -508,7 +561,7 @@
         <always_on>true</always_on>
         <update_rate>10</update_rate>
         <visualize>false</visualize>
-        <topic>ultrasonic_${index}/scan</topic>
+        <topic>${robot_name}/ultrasonic_${index}/scan</topic>
       </sensor>
       <visual>
         <material>
@@ -533,6 +586,120 @@
   <xacro:ultrasonic_sensor index="10" angle_deg="270" radius_m="0.3059" />
   <xacro:ultrasonic_sensor index="11" angle_deg="300" radius_m="0.3530" />
   <xacro:ultrasonic_sensor index="12" angle_deg="330" radius_m="0.3786" />
+
+  <!-- === 2D planar SLAM lidar, top-front-center, fixed ===
+       Not in the original CAD/SW export (same situation as the D435i/floor-camera/
+       ultrasonic sensors above) - no CAD coordinate system to pull an exact mount point
+       from. Placed top-front-center (x=0.30m forward of base_link origin, z=0.20m up,
+       roughly chassis-top height going by the ultrasonic ring's z=-0.05 to -0.15 range
+       and floor_z=-0.244), the conventional spot for a 2D lidar puck on an AMR so its
+       360 deg sweep isn't blocked by the chassis body. Estimated, not measured - confirm
+       clearance against base_link.STL in RViz same as the other added sensors.
+
+       Full 360 deg sweep (min -pi, max pi), not the single-ray ultrasonic style above -
+       this is the real SLAM Toolbox / Nav2 costmap input, so it needs a genuine
+       horizontal scan. 360 samples = 1 deg resolution, a standard low-cost 2D lidar
+       spec (e.g. RPLidar-class); range 0.1-12m and 10Hz likewise standard 2D-lidar
+       defaults, not a chosen real part (no hardware picked yet, same caveat as the other
+       "no real hardware chosen" sensors in this file). -->
+  <!-- x=0.32/z=0.002 (past the footprint edge, flush with the chassis surface) originally
+       broke navigation: with the OLD full 360-degree sweep, rays pointed backward/sideways
+       from this position hit the robot's own chassis mesh at near-zero range (gz-sim's
+       gpu_lidar ray-casts the rendered/visual mesh, not collision geometry, so removing
+       lidar_link's <collision> above didn't help) - collision_monitor read that as an
+       imminent collision and permanently withheld cmd_vel. Now that the sweep is narrowed
+       to 120 degrees centered on forward (+-60deg, see min_angle/max_angle below) and the
+       robot only ever drives forward, nothing of the chassis sits inside that forward cone
+       from this position (it's past the front edge, chassis is behind/below it), so the
+       self-detection problem no longer applies - restored to the requested flush mount. -->
+  <xacro:property name="lidar_x" value="0.32" />
+  <xacro:property name="lidar_z" value="0.002" />
+
+  <link name="lidar_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.035" length="0.04" />
+      </geometry>
+      <material name="lidar_black">
+        <color rgba="0.05 0.05 0.05 1" />
+      </material>
+    </visual>
+    <!-- No collision geometry, same reasoning as base_link's own "No collision" note above:
+         lidar_link is fixed-jointed to base_link, so dartsim/sdformat LUMPS its collision
+         into base_link's rigid body. Whenever lidar_x/lidar_z were tuned close to the
+         chassis surface or past its footprint edge (both tried live), that lumped collision
+         cylinder started interpenetrating the ground/chassis and froze the robot in place
+         (confirmed live: /odom position stopped changing entirely, cmd_vel chain otherwise
+         fine) - a small sensor puck doesn't need its own physics collision anyway. -->
+    <inertial>
+      <mass value="0.08" />
+      <inertia ixx="1e-6" ixy="0.0" ixz="0.0" iyy="1e-6" iyz="0.0" izz="1e-6" />
+    </inertial>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link" />
+    <child link="lidar_link" />
+    <origin xyz="${front_sign * lidar_x} 0 ${lidar_z}" rpy="0 0 0" />
+  </joint>
+
+  <!-- Narrowed to a 120-degree forward-facing sweep (+-60deg) per explicit request, down
+       from the full 360-degree sweep. This intentionally gives up rear/side coverage - the
+       robot's own chassis is no longer in view (see the self-detection/collision_monitor
+       lockup this file's history notes elsewhere), but so is any real obstacle behind or
+       beside the robot; SLAM Toolbox and Nav2's costmaps will only ever see what's ahead.
+       samples reduced from 360 to 120 to keep the same ~1deg/sample resolution over the
+       smaller range, not a resolution change. topic prefixed with robot_name (see the
+       multi-robot property comment near the top of this file) since gz-transport topics
+       are global, not per-model. -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar_sensor" type="gpu_lidar">
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>120</samples>
+            <min_angle>-1.0471975512</min_angle>
+            <max_angle>1.0471975512</max_angle>
+          </horizontal>
+          <vertical>
+            <samples>1</samples>
+            <min_angle>0</min_angle>
+            <max_angle>0</max_angle>
+          </vertical>
+        </scan>
+        <range>
+          <min>0.1</min>
+          <max>12.0</max>
+          <resolution>0.01</resolution>
+        </range>
+      </lidar>
+      <always_on>true</always_on>
+      <update_rate>10</update_rate>
+      <visualize>true</visualize>
+      <topic>${robot_name}/scan</topic>
+      <!-- Without this, gz-sim's LaserScan bridge stamped every message with frame_id
+           "<model>/base_link/lidar_sensor" instead of "lidar_link" - sdformat's URDF->SDF
+           conversion apparently lumps this fixed-jointed child link into base_link for
+           frame-naming purposes despite lidar_link having its own mass/inertia (confirmed
+           live in WSL: slam_toolbox logged "Message Filter dropping message: frame
+           'robot1/base_link/lidar_sensor' ... discarding message because the queue is
+           full" forever - no TF exists for that composite name, so scans were silently
+           discarded and no map was ever built). <gz_frame_id> is gz-sensors' explicit
+           override for exactly this situation - forces the published frame_id to match
+           the plain "lidar_link" name robot_state_publisher actually publishes a
+           base_link->lidar_link transform for. -->
+      <gz_frame_id>lidar_link</gz_frame_id>
+    </sensor>
+    <!-- <visual><material> (not a bare <material> directly under <gazebo reference>) - see
+         the "Gazebo render materials" comment block below for why the other syntax
+         silently gets dropped by sdformat's urdf2sdf. -->
+    <visual>
+      <material>
+        <ambient>0.05 0.05 0.05 1</ambient>
+        <diffuse>0.05 0.05 0.05 1</diffuse>
+        <specular>0.4 0.4 0.4 1</specular>
+      </material>
+    </visual>
+  </gazebo>
 
   <!-- ============================== Gazebo render materials ==============================
        gz sim's URDF->SDF conversion does not reliably carry the <material><color> tags
@@ -610,18 +777,22 @@
     <hardware>
       <plugin>gz_ros2_control/GazeboSimSystem</plugin>
     </hardware>
+    <!-- Raised from 30.0 -> 60.0 rad/s: at wheel_radius=0.075, 30 rad/s caps linear speed at
+         2.25 m/s, which was silently clamping Nav2's 2.0 m/s cruise target (near the ceiling,
+         no headroom for turns) - this was the actual reason the robot still looked slow after
+         nav2_params.yaml/amr_ros_dg_controllers.yaml were raised. 60 rad/s allows 4.5 m/s. -->
     <joint name="left_wheel_joint">
       <command_interface name="velocity">
-        <param name="min">-30.0</param>
-        <param name="max">30.0</param>
+        <param name="min">-60.0</param>
+        <param name="max">60.0</param>
       </command_interface>
       <state_interface name="velocity" />
       <state_interface name="position" />
     </joint>
     <joint name="right_wheel_joint">
       <command_interface name="velocity">
-        <param name="min">-30.0</param>
-        <param name="max">30.0</param>
+        <param name="min">-60.0</param>
+        <param name="max">60.0</param>
       </command_interface>
       <state_interface name="velocity" />
       <state_interface name="position" />
@@ -631,6 +802,45 @@
   <gazebo>
     <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
       <parameters>$(find amr_ros_dg)/config/amr_ros_dg_controllers.yaml</parameters>
+      <!-- Fleet mode only (see namespace_controller_manager property comment above): without
+           this <ros><namespace> tag, gz_ros2_control's controller_manager node comes up
+           unnamespaced regardless of robot_name, and subscribes to a plain "robot_description"
+           topic that no robot in a namespaced fleet ever publishes (each publishes
+           /robotN/robot_description) - it just hangs forever logging "Waiting for data on
+           robot_description topic to finish initialization", which is exactly what happened
+           before this was added (confirmed live in WSL: 3 robots spawned fine, but zero
+           /robotN/joint_states ever appeared, and every controller/diff_drive spawner timed
+           out with "Failed to acquire lock" waiting on a controller_manager that never came up). -->
+      <!-- Using $(arg ...) directly (not the namespace_controller_manager PROPERTY) as the
+           xacro:if condition - xacro has built-in true/false string recognition for raw
+           $(arg) substitutions used this way; going through the property indirection
+           (${namespace_controller_manager == 'true'}) silently evaluated false always (a
+           real bug hit and fixed here: `xacro robot_name:=robot1
+           namespace_controller_manager:=true` produced NO <ros><namespace> tag in the
+           output at all, confirmed with `xacro ... | grep -A6 GazeboSimROS2ControlPlugin`). -->
+      <xacro:if value="$(arg namespace_controller_manager)">
+        <ros>
+          <namespace>${robot_name}</namespace>
+          <!-- diff_drive_controller's tf2_ros::TransformBroadcaster publishes to the
+               HARDCODED absolute topic "/tf" (a long-standing tf2 behavior - it does not
+               respect node namespacing like ordinary topics do), so without this remap
+               every robot's odom->base_link transform lands on the single global /tf
+               topic instead of /robotN/tf. Symptom seen live in WSL: Nav2's local_costmap
+               logged "Timed out waiting for transform from base_link to odom... frame does
+               not exist" forever (it only looks on /robotN/tf) even though
+               diff_drive_controller was confirmed active and definitely computing odometry.
+               nav2_bringup's own navigation_launch.py applies this exact same remap to all
+               ITS nodes for the same reason - controller_manager (spawned by this Gazebo
+               plugin, not by a launch Node()) needed it added separately here since launch
+               remappings=[] can't reach a node Gazebo spawns internally.
+               Remap TARGET is the fully-qualified absolute topic (/${robot_name}/tf), not
+               a bare relative "tf" - confirmed live in WSL that the relative form does NOT
+               work here either (same fix applied to fleet.launch.py's robot_state_publisher
+               and slam_toolbox Node()s, see their comments for the full story). -->
+          <remapping>/tf:=/${robot_name}/tf</remapping>
+          <remapping>/tf_static:=/${robot_name}/tf_static</remapping>
+        </ros>
+      </xacro:if>
     </plugin>
   </gazebo>
 

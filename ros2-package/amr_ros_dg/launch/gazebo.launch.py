@@ -111,13 +111,19 @@ def generate_launch_description():
     # Camera sensors publish under "<topic>" (image) and "<topic>/camera_info"; each
     # ultrasonic is a 1-sample gpu_lidar publishing a LaserScan with a single range reading
     # (see urdf/amr_ros_dg.urdf.xacro - gz sim has no dedicated ultrasonic sensor type).
+    # All sensor <topic> elements in the xacro are prefixed with "${robot_name}/" (default
+    # "amr_ros_dg", matching the "-name amr_ros_dg" spawn below) - added so the same xacro
+    # can be instantiated multiple times under fleet.launch.py without every robot's sensors
+    # colliding on one gz-transport topic name (see the xacro's "multi-robot fleet support"
+    # header comment). Single-robot gazebo.launch.py picks up that same prefix here.
     sensor_bridge_topics = [
-        "/camera/d435i@sensor_msgs/msg/Image[gz.msgs.Image",
-        "/camera/d435i/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
-        "/camera/floor@sensor_msgs/msg/Image[gz.msgs.Image",
-        "/camera/floor/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+        "/amr_ros_dg/camera/d435i@sensor_msgs/msg/Image[gz.msgs.Image",
+        "/amr_ros_dg/camera/d435i/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+        "/amr_ros_dg/camera/floor@sensor_msgs/msg/Image[gz.msgs.Image",
+        "/amr_ros_dg/camera/floor/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo",
+        "/amr_ros_dg/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
     ] + [
-        f"/ultrasonic_{i}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan"
+        f"/amr_ros_dg/ultrasonic_{i}/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan"
         for i in range(1, 13)
     ]
 

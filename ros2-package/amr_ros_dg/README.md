@@ -93,14 +93,18 @@ amr_ros_dg/
 │                                  Sensors system plugin for the camera/lidar sensors)
 ├── config/
 │   ├── joint_names_amr_ros_dg.yaml       joint name list (legacy, from the SW export)
-│   └── amr_ros_dg_controllers.yaml       ros2_control: joint_state_broadcaster + diff_drive_controller
+│   ├── amr_ros_dg_controllers.yaml       ros2_control: joint_state_broadcaster + diff_drive_controller
+│   └── nav2_params.yaml                  full Nav2 stack config, used by fleet.launch.py
 ├── scripts/
 │   ├── wasd_teleop.py             WASD + space keyboard teleop (publishes TwistStamped)
-│   └── web_dashboard.py           Flask control dashboard (cameras, ultrasonic, drive)
+│   ├── web_dashboard.py           Flask control dashboard (cameras, lidar, ultrasonic, drive)
+│   └── fleet_manager.py           multi-robot task assignment + station reservation
 ├── web/
 │   └── dashboard.html            the dashboard's page (self-contained, no external deps)
 ├── textures/                     empty, reserved by the SolidWorks exporter
-└── legacy/                       full history of every export attempt (see below)
+├── legacy/                       full history of every export attempt (see below)
+├── QUICKSTART.md                 fastest path to a running multi-robot fleet
+└── TROUBLESHOOTING.md            every bug hit building the fleet sim, symptom -> fix
 ```
 
 ## Build & run (WSL / Ubuntu 24.04, ROS 2 Jazzy)
@@ -240,6 +244,135 @@ history and numbers.
   invented anywhere in this phase, per the project's own rule of not fabricating
   mechanical/electrical values that should come from the actual hardware spec.
 
+## Multi-robot warehouse fleet simulation
+
+**See `QUICKSTART.md` for the fastest path to a running fleet, and `TROUBLESHOOTING.md`
+for every bug already hit and fixed while building this** — check that file before
+re-debugging something that may already have a documented root cause.
+
+Extends the single-robot setup above into a multi-robot warehouse fleet: a 15x20m
+warehouse (`worlds/warehouse_fleet_world.sdf`, resized down from the original 50x50m spec
+for lighter local testing - regenerate with a larger footprint to scale back up), input
+stations along the west wall (x=-6.9) and output stations along the east wall (x=+6.9),
+10 per side, 2m apart. N robots each run their own full SLAM Toolbox + Nav2 stack, and a
+fleet task manager (`scripts/fleet_manager.py`) continuously assigns idle robots random
+pickup/dropoff runs between the two sides.
+
+```bash
+ros2 launch amr_ros_dg fleet.launch.py num_robots:=3
+```
+
+`num_robots` defaults to 5. Two performance-related launch args, both opt-in and both
+independent of simulation logic (see `TROUBLESHOOTING.md` #23 for why they exist):
+
+| Argument | Default | Effect |
+|---|---|---|
+| `headless` | `true` | Runs Gazebo Sim without its GUI window (`-s`). The web dashboard's camera/lidar views work either way; pass `headless:=false` to see the 3D view directly. |
+| `enable_cameras` | `true` | Pass `false` to skip the GPU-rendered d435i/floor cameras on every robot (Nav2/SLAM only use the lidar) — cuts render cost when running several robots with `headless:=false`. |
+
+The launch file's structure (one `GroupAction` per robot, built in a loop) is meant to
+scale well past a handful of robots without a rewrite, though very high counts (15-20)
+have not been extensively performance-tested — see "Scaling considerations" below and
+`TROUBLESHOOTING.md` #21-23 for the concrete bottlenecks found so far (controller-spawner
+timeouts under load, costmap cell-count cost, WSL2 GPU render overhead).
+
+### Web dashboard (multi-robot)
+
+`scripts/web_dashboard.py` supports watching/driving any robot in a fleet run, switchable
+live from a dropdown in the page itself (no restart needed to change robots):
+
+```bash
+ROBOT_LIST=robot1,robot2,robot3 ros2 run amr_ros_dg web_dashboard.py
+```
+
+Then open `http://localhost:8080`. Shows that robot's D435i camera, floor camera, a
+top-down rendering of its lidar scan, the 12x ultrasonic ring, wheel telemetry, and a
+manual drive override (bypasses whatever Nav2 goal is active while a key/button is held).
+`ROBOT_NS=robot1` (singular) still works as shorthand for a one-robot dashboard, matching
+the single-robot section above.
+
+### Architecture
+
+- **Per-robot, not centralized.** Each `robotN` gets its own `robot_state_publisher`,
+  `joint_state_broadcaster` + `diff_drive_controller`, sensor bridge, `slam_toolbox`
+  (async), and `nav2_bringup` `navigation_launch.py` (not `bringup_launch.py` - SLAM
+  Toolbox supplies the map, so `map_server`/`amcl` aren't needed). There is no shared map
+  and no centralized multi-agent planner.
+- **No-collision** is satisfied by each robot's own Nav2 local costmap being populated
+  from its own lidar (`urdf/amr_ros_dg.urdf.xacro`'s new `lidar_link`, a full 360deg
+  gpu_lidar - see the sensors table below) - not by any coordination between robots.
+- **Namespacing vs. string-prefixing (the core multi-robot design decision):** Gazebo
+  entity/link/sensor-topic uniqueness (needed because gz-transport topics and spawned
+  model names are global to the world) is handled by (a) a distinct `-name robotN` on each
+  `ros_gz_sim create` spawn call, and (b) the xacro's `robot_name` arg, which prefixes only
+  its gz-sim sensor `<topic>` overrides. ROS-side topic/TF uniqueness is handled by ROS 2
+  **namespacing** instead - every node for a robot runs inside a `robotN` namespace, which
+  routes its TF onto `/robotN/tf`. Frame IDs themselves stay plain (`map`/`odom`/
+  `base_link`) for every robot; namespaced `/tf` topics are what actually keep the TF
+  trees separate, which is the standard documented multi-robot Nav2 pattern (see the
+  turtlebot3 multi-robot demo). Full reasoning is in the comment blocks at the top of
+  `urdf/amr_ros_dg.urdf.xacro` and `launch/fleet.launch.py`.
+- **Station reservation.** `fleet_manager.py` keeps a single `dict` of
+  `station_name -> claiming_robot`, guarded by a `threading.Lock` (needed because the node
+  runs a `MultiThreadedExecutor` so per-robot callback groups genuinely run concurrently),
+  so two robots can never be assigned the same station at the same time. This is the
+  *only* cross-robot coordination in the whole system - motion/collision avoidance is
+  entirely per-robot (local costmap + Nav2), per spec.
+- **Motion profile.** `config/nav2_params.yaml`'s `velocity_smoother` uses a low
+  `max_accel`/`max_decel` relative to `max_velocity` (2 m/s cruise speed, 0.6/1.6 m/s^2
+  accel/decel) so the spec'd slow-start / faster-cruise / decel-to-stop profile is visibly
+  a ramp, not an instant jump - configuration only, no hand-rolled trapezoidal controller.
+  The wheel joints' own velocity command-interface limit (`urdf/amr_ros_dg.urdf.xacro`,
+  60 rad/s) sits comfortably above what this cruise speed ever demands (2 m/s / 0.075m
+  wheel radius = 26.7 rad/s) - keep this headroom if raising speeds further.
+- **Planner.** `nav2_params.yaml` uses NavFn as-is (`nav2_navfn_planner::NavfnPlanner`,
+  default tuning) for "fastest route", per spec.
+
+### New sensor: 2D SLAM lidar
+
+| Link | Type | Mount | Placement basis |
+|---|---|---|---|
+| `lidar_link` | 2D planar lidar, 120 samples, 120deg forward-facing sweep (+-60deg), 0.1-12m | Top of chassis, near-flush, fixed | x=0.32m fwd, z=0.002m - see below for why both the angle and the flush mount matter together |
+
+This is the sensor SLAM Toolbox and each robot's Nav2 costmaps actually consume
+(`scan` topic, bridged per-robot as `/robotN/scan`) - distinct from the pre-existing
+single-ray ultrasonic ring, which stays as harmless extra sensors (see below).
+
+**Narrowed from a full 360deg sweep to 120deg forward-only** on purpose, not as a
+simplification: a 360deg sweep mounted flush against/inside the chassis surface causes
+the robot to detect its own body at near-zero range (gz-sim's `gpu_lidar` ray-casts
+against the rendered mesh, not collision geometry), which made `collision_monitor`
+permanently withhold `cmd_vel` thinking a collision was imminent. Since Nav2 drives this
+fleet forward-only, a 120deg forward cone gives full navigation coverage with nothing of
+the robot's own body inside it - see `TROUBLESHOOTING.md` #19/#20 for the full story.
+This does mean the robot is effectively blind to its sides/rear for SLAM purposes; that's
+an accepted tradeoff here, not an oversight.
+
+### Known scaling considerations
+
+- Not yet performance-tested at very high robot counts (15-20) - the architecture
+  (per-robot namespacing, loop-built launch actions) is designed to scale; actual CPU/GPU
+  headroom on any given machine is unverified past what's been tested locally (up to 3
+  robots with the Gazebo GUI + cameras on, more with `headless:=true enable_cameras:=false`).
+- N independent SLAM Toolbox + Nav2 stacks (each with its own costmaps, planner, and
+  controller running at their configured frequencies) is the dominant CPU cost and scales
+  ~linearly with robot count. `TROUBLESHOOTING.md` #22 covers a real costmap cell-count
+  regression hit while sizing the global costmap for this world, and the frequency
+  tuning applied to compensate.
+- Every robot also renders a GPU lidar plus (if `enable_cameras:=true`, the default) a
+  D435i camera, floor camera, and 12 single-ray ultrasonic `gpu_lidar` sensors - GPU
+  rendering cost, not just CPU, becomes the likely bottleneck before CPU does. Pass
+  `enable_cameras:=false` to drop the two RGB cameras (lidar/ultrasonics unaffected) -
+  see `TROUBLESHOOTING.md` #23 for the measured impact of this plus `headless:=true`.
+- `controller_manager` spawners can time out under heavy simultaneous load at higher
+  robot counts (`TROUBLESHOOTING.md` #21) - `fleet.launch.py` already raises
+  `--controller-manager-timeout` to 60s to absorb this rather than fail.
+- `fleet.launch.py` staggers robot spawns 0.5s apart and waits for each robot's
+  `diff_drive_controller` spawner to actually exit (not a fixed timer) before starting
+  that robot's SLAM/Nav2 - a real readiness check, not a heuristic delay, specifically
+  because the fixed-delay version broke under real fleet load (see
+  `TROUBLESHOOTING.md` for the general pattern of preferring event-driven waits here).
+
 ## Mesh/unit history (why `legacy/` exists)
 
 The SolidWorks STL export needed three passes to get right:
@@ -261,8 +394,10 @@ See `legacy/README.md` for the full breakdown of what's kept and why.
 
 ## Known limitations / next steps
 
-- No sensors yet (LiDAR/IMU physically exist on the robot but aren't in the URDF/SDF) -
-  needed before SLAM/Nav2 is possible.
+- No IMU yet (physically exists on the robot but isn't in the URDF/SDF). A 2D planar
+  lidar (`lidar_link`, topic `scan`) was added for the multi-robot fleet simulation (see
+  "Multi-robot warehouse fleet simulation" below) - SLAM Toolbox and Nav2 consume it
+  directly; no IMU fusion is used yet, odometry is wheel-only (see next point).
 - `diff_drive_controller` odometry is wheel-only (no IMU fusion) - fine for teleop
   testing, not accurate enough for autonomous navigation yet.
 - The two caster-wheel rolling axes (`caster_wheel_f_l_joint`, `caster_wheel_b_l_joint`)
