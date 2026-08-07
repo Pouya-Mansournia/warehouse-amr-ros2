@@ -38,24 +38,6 @@
       <direction>-0.5 0.1 -0.9</direction>
     </light>
 
-    <!-- Fuel warehouse model (https://app.gazebosim.org/mohamedazimal27/fuel/models/Warehouse)
-         per explicit request, in place of the plain grey ground_plane + hand-built wall
-         boxes below. gz sim downloads/caches this automatically on first launch (needs
-         internet access once; cached under ~/.gz/fuel after that). Its real-world size/
-         wall positions are unknown (Fuel's model page gives no dimensions) - this is a
-         first pass at pose (0,0,0); the ground_plane collision plane below is DELIBERATELY
-         KEPT (not removed) as an invisible physics floor so robots/stations still have
-         valid collision even if this model's own floor collision is missing or offset -
-         only its <visual> was dropped since the Fuel model supplies the visible floor now.
-         Station positions/walls below are UNCHANGED (still assume the old 15x20m layout)
-         until a live screenshot shows how this model's actual walls/floor line up with them. -->
-    <include>
-      <uri>https://fuel.gazebosim.org/1.0/mohamedazimal27/models/Warehouse</uri>
-      <name>fuel_warehouse</name>
-      <pose>0 0 0 0 0 0</pose>
-      <static>true</static>
-    </include>
-
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
@@ -75,6 +57,19 @@
             </friction>
           </surface>
         </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>15.0 20.0</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
       </link>
     </model>
 
